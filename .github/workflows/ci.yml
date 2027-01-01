@@ -1,0 +1,32 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17-alpine
+        env: { POSTGRES_DB: restaurante, POSTGRES_PASSWORD: solo-desarrollo }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 9.0.x }
+      - run: dotnet build RestauranteApp.sln -c Release
+      - run: psql -h localhost -U postgres -d restaurante -v ON_ERROR_STOP=1 -f db/01-app-role.sql
+        env: { PGPASSWORD: solo-desarrollo }
+      - name: Pruebas
+        run: |
+          set -o pipefail
+          dotnet test RestauranteApp.sln -c Release --no-build --logger "console;verbosity=normal" 2>&1 | tee pruebas.log
+      - name: Resumen de fallos
+        if: failure()
+        run: |
+          [ -f pruebas.log ] || exit 0
+          texto=$(grep -A14 -E '^\s+Failed |error' pruebas.log | head -c 12000 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=Pruebas::$texto"

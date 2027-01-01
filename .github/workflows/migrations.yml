@@ -1,0 +1,25 @@
+name: Generar migración
+# Crea una migración sin instalar nada: sube una rama llamada migracion/NombreDeLaMigracion.
+on:
+  push:
+    branches: ["migracion/**"]
+permissions:
+  contents: write
+jobs:
+  add:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 9.0.x }
+      - run: dotnet tool install --global dotnet-ef --version "9.0.*"
+      - name: Crear la migración y subirla a la misma rama
+        env: { RAMA: "${{ github.ref_name }}" }
+        run: |
+          dotnet ef migrations add "${RAMA#migracion/}" -p src/RestauranteApp.Persistence -s src/RestauranteApp.Persistence -o Migrations
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/RestauranteApp.Persistence/Migrations
+          git commit -m "Migración ${RAMA#migracion/}"
+          git push
