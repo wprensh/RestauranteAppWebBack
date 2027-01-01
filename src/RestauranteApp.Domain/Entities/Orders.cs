@@ -183,6 +183,8 @@ public sealed class OrderItem : TenantEntity
     /// <summary>Nombre y precio se copian: cambiar el menú no altera cuentas abiertas.</summary>
     public required string ProductName { get; init; }
     public decimal UnitPrice { get; init; }
+    /// <summary>Costo de los ingredientes al enviarse. Nulo si el plato no tenía receta.</summary>
+    public decimal? UnitCost { get; private set; }
     public Station Station { get; init; }
     public int Quantity { get; internal set; }
     public string Notes { get; internal set; } = "";
@@ -191,6 +193,8 @@ public sealed class OrderItem : TenantEntity
     public Guid? TicketId { get; internal set; }
     public string? CancelReason { get; internal set; }
     public DateTimeOffset CreatedAt { get; init; }
+
+    public void SetCost(decimal cost) => UnitCost = cost;
 
     public Result<Unit> SetReady(bool ready)
     {

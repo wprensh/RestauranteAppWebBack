@@ -270,6 +270,115 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
         Assert.Equal(0, (await Shift(b)).GetProperty("expectedCash").GetDecimal());
     }
 
+    private static async Task<string> Ingredient(TenantClient t, string name, decimal stock, decimal value, string unit = "Gramo") =>
+        Id(await t.PostAsync("/inventory/items",
+            new { name, unit, minStock = 0, openingStock = stock, openingValue = value }, HttpStatusCode.Created));
+
+    private static async Task SetRecipe(TenantClient t, string product, params (string Item, decimal Quantity)[] lines) =>
+        Assert.Equal(HttpStatusCode.NoContent, (await t.Http.PutAsJsonAsync($"/api/v1/menu/products/{product}/recipe",
+            new { lines = lines.Select(l => new { itemId = l.Item, quantity = l.Quantity }) })).StatusCode);
+
+    private static async Task<JsonElement> Stock(TenantClient t, string item) =>
+        (await t.GetAsync("/inventory")).EnumerateArray().Single(i => Id(i) == item);
+
+    private static async Task<string> Draft(TenantClient t, string order, string product, int quantity) =>
+        Id(await t.PostAsync($"/orders/{order}/items", new { productId = product, quantity }, HttpStatusCode.Created));
+
+    [Fact]
+    public async Task La_receta_descuenta_al_enviar_limita_porciones_y_la_anulacion_devuelve_o_registra_merma()
+    {
+        var t = await api.RegisterAsync();
+        var shrimp = await Ingredient(t, "Camarón", 1000, 38000);
+        var dish = Id(Product(await t.GetAsync("/menu"), "Cazuela de mariscos"));
+        await SetRecipe(t, dish, (shrimp, 150));
+        Assert.Equal(6, Product(await t.GetAsync("/menu"), "Cazuela de mariscos").GetProperty("portions").GetInt32());
+
+        var order = await OpenTable(t);
+        var first = await Draft(t, order, dish, 2);
+        Assert.Equal(1000, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal()); // un borrador no descuenta
+        await t.PostAsync($"/orders/{order}/send", null, HttpStatusCode.OK);
+        Assert.Equal(700, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal());
+
+        // No alcanza: el envío completo se rechaza y no cambia nada.
+        var second = await Draft(t, order, dish, 5);
+        var error = await t.PostAsync($"/orders/{order}/send", null, HttpStatusCode.Conflict);
+        Assert.Contains("Camarón", error.GetProperty("title").GetString());
+        Assert.Equal(700, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal());
+        Assert.Single((await t.GetAsync("/kitchen/tickets?station=Cocina")).EnumerateArray());
+        Assert.Equal(HttpStatusCode.NoContent, (await t.Http.PutAsJsonAsync(
+            $"/api/v1/orders/{order}/items/{second}", new { quantity = 1, notes = "" })).StatusCode);
+        await t.PostAsync($"/orders/{order}/send", null, HttpStatusCode.OK);
+        Assert.Equal(550, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal());
+
+        await t.PostAsync($"/orders/{order}/items/{first}/cancel", new { reason = "Error", restock = true }, HttpStatusCode.NoContent);
+        Assert.Equal(850, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal());
+        await t.PostAsync($"/orders/{order}/items/{second}/cancel", new { reason = "Se quemó", restock = false }, HttpStatusCode.NoContent);
+        Assert.Equal(850, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal());
+
+        var movements = (await t.GetAsync($"/inventory/items/{shrimp}/movements")).EnumerateArray().ToList();
+        Assert.Equal(850, movements.Sum(m => m.GetProperty("quantity").GetDecimal()));
+        Assert.Contains(movements, m => m.GetProperty("kind").GetString() == "Merma" && m.GetProperty("quantity").GetDecimal() == -150);
+    }
+
+    [Fact]
+    public async Task Compras_conteo_y_merma_mantienen_el_costo_promedio()
+    {
+        var t = await api.RegisterAsync();
+        var shrimp = await Ingredient(t, "Camarón", 1000, 30000); // 30 por gramo
+        var purchase = new { id = Guid.NewGuid(), supplier = "Mercado", lines = new[] { new { itemId = shrimp, quantity = 1000, totalCost = 50000 } } };
+        await t.PostAsync("/inventory/purchases", purchase, HttpStatusCode.NoContent);
+        await t.PostAsync("/inventory/purchases", purchase, HttpStatusCode.NoContent); // repetida: no suma dos veces
+        var item = await Stock(t, shrimp);
+        Assert.Equal((2000m, 40m), (item.GetProperty("stock").GetDecimal(), item.GetProperty("averageCost").GetDecimal()));
+
+        await t.PostAsync("/inventory/waste", new { id = Guid.NewGuid(), itemId = shrimp, quantity = 2001, reason = "Dañado" }, HttpStatusCode.Conflict);
+        await t.PostAsync("/inventory/waste", new { id = Guid.NewGuid(), itemId = shrimp, quantity = 250, reason = "Dañado" }, HttpStatusCode.NoContent);
+        await t.PostAsync("/inventory/counts", new { id = Guid.NewGuid(), itemId = shrimp, counted = 1700 }, HttpStatusCode.NoContent);
+        item = await Stock(t, shrimp);
+        Assert.Equal((1700m, 40m), (item.GetProperty("stock").GetDecimal(), item.GetProperty("averageCost").GetDecimal()));
+
+        await SetRecipe(t, Id(Product(await t.GetAsync("/menu"), "Agua")), (shrimp, 1));
+        Assert.Equal(HttpStatusCode.Conflict, (await t.Http.DeleteAsync($"/api/v1/inventory/items/{shrimp}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Comandas_simultaneas_no_gastan_el_mismo_ingrediente()
+    {
+        var t = await api.RegisterAsync();
+        var (rice, shrimp) = (await Ingredient(t, "Arroz", 300, 1500), await Ingredient(t, "Camarón", 10000, 1));
+        var menu = await t.GetAsync("/menu");
+        var (a, b) = (Id(Product(menu, "Cazuela de mariscos")), Id(Product(menu, "Arroz con camarón")));
+        await SetRecipe(t, a, (rice, 100), (shrimp, 10));
+        await SetRecipe(t, b, (shrimp, 10), (rice, 100));
+        var orders = new List<string>();
+        for (var i = 0; i < 6; i++)
+        {
+            orders.Add(await OpenTable(t, i));
+            await Draft(t, orders[i], i % 2 == 0 ? a : b, 1);
+        }
+        var responses = await Task.WhenAll(orders.Select(o => t.Http.PostAsJsonAsync($"/api/v1/orders/{o}/send", new { })));
+        Assert.Equal(3, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(3, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+        Assert.Equal(0, (await Stock(t, rice)).GetProperty("stock").GetDecimal());
+        Assert.Equal(9970, (await Stock(t, shrimp)).GetProperty("stock").GetDecimal());
+    }
+
+    [Fact]
+    public async Task El_inventario_es_de_cada_restaurante()
+    {
+        var a = await api.RegisterAsync();
+        var b = await api.RegisterAsync();
+        var shrimp = await Ingredient(a, "Camarón", 1000, 38000);
+        Assert.Empty((await b.GetAsync("/inventory")).EnumerateArray());
+        Assert.Equal(HttpStatusCode.NotFound, (await b.Http.GetAsync($"/api/v1/inventory/items/{shrimp}/movements")).StatusCode);
+        await b.PostAsync("/inventory/waste", new { id = Guid.NewGuid(), itemId = shrimp, quantity = 1, reason = "x" }, HttpStatusCode.NotFound);
+        await b.PostAsync("/inventory/purchases", new { id = Guid.NewGuid(), supplier = "x", lines = new[] { new { itemId = shrimp, quantity = 1, totalCost = 1 } } }, HttpStatusCode.NotFound);
+        var dish = Id(Product(await b.GetAsync("/menu"), "Agua"));
+        Assert.Equal(HttpStatusCode.NotFound, (await b.Http.PutAsJsonAsync($"/api/v1/menu/products/{dish}/recipe",
+            new { lines = new[] { new { itemId = shrimp, quantity = 1 } } })).StatusCode);
+        Assert.Equal(1000, (await Stock(a, shrimp)).GetProperty("stock").GetDecimal());
+    }
+
     [Fact]
     public async Task Dos_personas_no_abren_la_misma_mesa()
     {
@@ -301,6 +410,7 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.Forbidden,
             (await http.PostAsync($"/api/v1/orders/{orderOfAdmin}/close", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/cash/current")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/inventory")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await http.PostAsJsonAsync($"/api/v1/orders/{orderOfAdmin}/payments", Pay(1))).StatusCode);
     }

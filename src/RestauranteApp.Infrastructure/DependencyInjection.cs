@@ -16,6 +16,7 @@ public static class Policies
     public const string Cash = "caja";
     public const string Kitchen = "cocina";
     public const string Availability = "disponibilidad";
+    public const string Waste = "merma";
 }
 
 public static class DependencyInjection
@@ -62,6 +63,7 @@ public static class DependencyInjection
             .AddPolicy(Policies.Service, Roles(UserRole.Admin, UserRole.Cajero, UserRole.Mesero))
             .AddPolicy(Policies.Cash, Roles(UserRole.Admin, UserRole.Cajero))
             .AddPolicy(Policies.Kitchen, Roles(UserRole.Admin, UserRole.Cocina))
+            .AddPolicy(Policies.Waste, Roles(UserRole.Admin, UserRole.Cocina))
             .AddPolicy(Policies.Availability, Roles(UserRole.Admin, UserRole.Cajero, UserRole.Cocina));
         return services;
     }

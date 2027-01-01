@@ -154,6 +154,7 @@ internal sealed class OrderItemConfiguration : IEntityTypeConfiguration<OrderIte
         b.HasRowVersion();
         b.Property(i => i.ProductName).HasMaxLength(120);
         b.Property(i => i.UnitPrice).HasPrecision(12, 2);
+        b.Property(i => i.UnitCost).HasPrecision(14, 2);
         b.Property(i => i.Notes).HasMaxLength(200);
         b.Property(i => i.CancelReason).HasMaxLength(200);
         b.Property(i => i.Station).HasConversion<string>().HasMaxLength(20);

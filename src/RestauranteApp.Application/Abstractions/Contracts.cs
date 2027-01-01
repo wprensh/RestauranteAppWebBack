@@ -41,7 +41,13 @@ public interface IAppDbContext
     DbSet<CashMovement> CashMovements { get; }
     DbSet<Payment> Payments { get; }
     DbSet<Refund> Refunds { get; }
+    DbSet<InventoryItem> InventoryItems { get; }
+    DbSet<StockMovement> StockMovements { get; }
+    DbSet<Purchase> Purchases { get; }
+    DbSet<RecipeLine> RecipeLines { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
+    /// <summary>Confirma solo si el resultado es correcto; con un error o una excepción no queda nada guardado.</summary>
+    Task<Result<T>> InTransactionAsync<T>(Func<Task<Result<T>>> work, CancellationToken ct);
 }
 
 public interface ITicketNumbers
@@ -57,6 +63,15 @@ public interface ISequences
 
     /// <summary>Siguiente número. Si la operación falla después, el número queda sin usar.</summary>
     Task<int> NextAsync(string name, CancellationToken ct);
+}
+
+public interface IInventoryStore
+{
+    /// <summary>
+    /// Lee las existencias y bloquea sus filas hasta terminar la transacción, siempre en el mismo orden
+    /// para evitar bloqueos cruzados. No cargar antes esos productos con seguimiento: llegarían desactualizados.
+    /// </summary>
+    Task<List<InventoryItem>> LockAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct);
 }
 
 public interface IPasswordService

@@ -2,6 +2,7 @@ using RestauranteApp.Api.Http;
 using RestauranteApp.Application.Abstractions;
 using RestauranteApp.Application.Features.Cash;
 using RestauranteApp.Application.Features.Floor;
+using RestauranteApp.Application.Features.Inventory;
 using RestauranteApp.Application.Features.Kitchen;
 using RestauranteApp.Application.Features.Menu;
 using RestauranteApp.Application.Features.Orders;
@@ -20,7 +21,9 @@ public sealed record UserBody(string Name, UserRole Role, bool IsActive);
 public sealed record PasswordBody(string Password);
 public sealed record AddItemBody(Guid ProductId, int Quantity, string? Notes, int? Seat);
 public sealed record ChangeItemBody(int Quantity, string? Notes);
-public sealed record ReasonBody(string Reason);
+public sealed record CancelBody(string Reason, bool Restock);
+public sealed record InventoryItemBody(string Name, decimal MinStock);
+public sealed record RecipeBody(List<RecipeInput> Lines);
 public sealed record ReadyBody(bool Ready);
 public sealed record PaymentBody(
     Guid Id, PaymentMethod Method, decimal Amount, decimal Tip, decimal? Received, string? Reference);
@@ -36,6 +39,33 @@ internal static class AppEndpoints
         MapOrders(api);
         MapKitchen(api);
         MapCash(api);
+        MapInventory(api);
+    }
+
+    private static void MapInventory(IEndpointRouteBuilder api)
+    {
+        var recipe = api.MapGroup("/menu/products/{id:guid}/recipe").WithTags("Inventario").RequireAuthorization(Policies.Admin);
+        recipe.MapGet("/", async (Guid id, IDispatcher d, CancellationToken ct) => (await d.Send(new GetRecipe(id), ct)).ToHttp());
+        recipe.MapPut("/", async (Guid id, RecipeBody b, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new SaveRecipe(id, b.Lines), ct)).ToHttp());
+
+        // Consultar: administración, caja y cocina. Merma: también cocina. Todo lo demás, solo administración.
+        var g = api.MapGroup("/inventory").WithTags("Inventario").RequireAuthorization(Policies.Availability);
+        g.MapGet("/", async (IDispatcher d, CancellationToken ct) => (await d.Send(new ListInventory(), ct)).ToHttp());
+        g.MapGet("/items/{id:guid}/movements", async (Guid id, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new ListStockMovements(id), ct)).ToHttp());
+        g.MapPost("/waste", async (RegisterWaste b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToHttp())
+            .RequireAuthorization(Policies.Waste);
+        g.MapPost("/counts", async (RegisterCount b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToHttp())
+            .RequireAuthorization(Policies.Admin);
+        g.MapPost("/purchases", async (RegisterPurchase b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToHttp())
+            .RequireAuthorization(Policies.Admin);
+        g.MapPost("/items", async (CreateInventoryItem b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToCreated())
+            .RequireAuthorization(Policies.Admin);
+        g.MapPut("/items/{id:guid}", async (Guid id, InventoryItemBody b, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new UpdateInventoryItem(id, b.Name, b.MinStock), ct)).ToHttp()).RequireAuthorization(Policies.Admin);
+        g.MapDelete("/items/{id:guid}", async (Guid id, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new ArchiveInventoryItem(id), ct)).ToHttp()).RequireAuthorization(Policies.Admin);
     }
 
     private static void MapCash(IEndpointRouteBuilder api)
@@ -126,8 +156,8 @@ internal static class AppEndpoints
             (await d.Send(new RemoveOrderItem(id, itemId), ct)).ToHttp());
         g.MapPost("/{id:guid}/items/{itemId:guid}/deliver", async (Guid id, Guid itemId, IDispatcher d, CancellationToken ct) =>
             (await d.Send(new DeliverOrderItem(id, itemId), ct)).ToHttp());
-        g.MapPost("/{id:guid}/items/{itemId:guid}/cancel", async (Guid id, Guid itemId, ReasonBody b, IDispatcher d, CancellationToken ct) =>
-            (await d.Send(new CancelOrderItem(id, itemId, b.Reason), ct)).ToHttp()).RequireAuthorization(Policies.Cash);
+        g.MapPost("/{id:guid}/items/{itemId:guid}/cancel", async (Guid id, Guid itemId, CancelBody b, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new CancelOrderItem(id, itemId, b.Reason, b.Restock), ct)).ToHttp()).RequireAuthorization(Policies.Cash);
         g.MapPost("/{id:guid}/send", async (Guid id, IDispatcher d, CancellationToken ct) =>
             (await d.Send(new SendOrder(id), ct)).ToHttp());
         g.MapPost("/{id:guid}/bill", async (Guid id, IDispatcher d, CancellationToken ct) =>

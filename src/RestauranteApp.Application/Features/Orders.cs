@@ -1,6 +1,7 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using RestauranteApp.Application.Abstractions;
+using RestauranteApp.Application.Features.Inventory;
 using RestauranteApp.Domain.Common;
 using RestauranteApp.Domain.Entities;
 
@@ -24,7 +25,7 @@ public sealed record ChangeOrderItem(Guid OrderId, Guid ItemId, int Quantity, st
 public sealed record RemoveOrderItem(Guid OrderId, Guid ItemId) : IRequest<Unit>;
 public sealed record SendOrder(Guid OrderId) : IRequest<List<int>>;
 public sealed record DeliverOrderItem(Guid OrderId, Guid ItemId) : IRequest<Unit>;
-public sealed record CancelOrderItem(Guid OrderId, Guid ItemId, string Reason) : IRequest<Unit>;
+public sealed record CancelOrderItem(Guid OrderId, Guid ItemId, string Reason, bool Restock) : IRequest<Unit>;
 public sealed record RequestBill(Guid OrderId) : IRequest<Unit>;
 public sealed record CloseOrder(Guid OrderId) : IRequest<Unit>;
 
@@ -163,22 +164,35 @@ internal sealed class RemoveOrderItemHandler(IAppDbContext db, OrderAccess acces
 }
 
 internal sealed class SendOrderHandler(
-    IAppDbContext db, OrderAccess access, ITicketNumbers numbers, IRealtimeNotifier notifier, TimeProvider clock)
-    : IRequestHandler<SendOrder, List<int>>
+    IAppDbContext db, OrderAccess access, ITicketNumbers numbers, RecipeStock recipes, IRealtimeNotifier notifier,
+    TimeProvider clock) : IRequestHandler<SendOrder, List<int>>
 {
     public async Task<Result<List<int>>> Handle(SendOrder request, CancellationToken ct)
     {
-        var order = await access.LoadAsync(request.OrderId, ct);
-        if (!order.IsSuccess) return order.Error!;
-        var stations = order.Value.StationsToSend();
-        var first = stations.Count == 0 ? 0 : await numbers.ReserveAsync(stations.Count, ct);
-        var tickets = order.Value.Send(
-            stations.Select((s, i) => (s, n: first + i)).ToDictionary(x => x.s, x => x.n), clock.GetUtcNow());
-        if (!tickets.IsSuccess) return tickets.Error!;
-        // Se guarda primero y se avisa después: si el aviso falla, cocina lo recupera al recargar.
-        await db.SaveChangesAsync(ct);
+        var stockChanged = false;
+        // Pedido, comandas e inventario se guardan juntos o no se guarda nada.
+        var result = await db.InTransactionAsync<List<int>>(async () =>
+        {
+            var order = await access.LoadAsync(request.OrderId, ct);
+            if (!order.IsSuccess) return order.Error!;
+            var now = clock.GetUtcNow();
+            var stations = order.Value.StationsToSend();
+            var first = stations.Count == 0 ? 0 : await numbers.ReserveAsync(stations.Count, ct);
+            var sent = order.Value.Items.Where(i => i.Status == ItemStatus.SinEnviar).ToList();
+            var tickets = order.Value.Send(
+                stations.Select((s, i) => (s, n: first + i)).ToDictionary(x => x.s, x => x.n), now);
+            if (!tickets.IsSuccess) return tickets.Error!;
+            var consumed = await recipes.ConsumeAsync(sent, now, ct);
+            if (!consumed.IsSuccess) return consumed.Error!;
+            stockChanged = consumed.Value;
+            await db.SaveChangesAsync(ct);
+            return tickets.Value.Select(t => t.Number).ToList();
+        }, ct);
+        if (!result.IsSuccess) return result;
+        // Se avisa después de guardar: si el aviso falla, cocina lo recupera al recargar.
         await notifier.OrdersChangedAsync(ct);
-        return tickets.Value.Select(t => t.Number).ToList();
+        if (stockChanged) await notifier.MenuChangedAsync(ct);
+        return result;
     }
 }
 
@@ -197,18 +211,30 @@ internal sealed class DeliverOrderItemHandler(IAppDbContext db, OrderAccess acce
     }
 }
 
-internal sealed class CancelOrderItemHandler(IAppDbContext db, OrderAccess access, IRealtimeNotifier notifier)
+internal sealed class CancelOrderItemHandler(
+    IAppDbContext db, OrderAccess access, RecipeStock recipes, IRealtimeNotifier notifier, TimeProvider clock)
     : IRequestHandler<CancelOrderItem, Unit>
 {
     public async Task<Result<Unit>> Handle(CancelOrderItem request, CancellationToken ct)
     {
-        var order = await access.LoadAsync(request.OrderId, ct);
-        if (!order.IsSuccess) return order.Error!;
-        var item = order.Value.Cancel(request.ItemId, request.Reason.Trim());
-        if (!item.IsSuccess) return item.Error!;
-        await db.SaveChangesAsync(ct);
+        var stockChanged = false;
+        var result = await db.InTransactionAsync<Unit>(async () =>
+        {
+            var order = await access.LoadAsync(request.OrderId, ct);
+            if (!order.IsSuccess) return order.Error!;
+            var reason = request.Reason.Trim();
+            var item = order.Value.Cancel(request.ItemId, reason);
+            if (!item.IsSuccess) return item.Error!;
+            var returned = await recipes.CancelAsync(item.Value, request.Restock, reason, clock.GetUtcNow(), ct);
+            if (!returned.IsSuccess) return returned.Error!;
+            stockChanged = returned.Value;
+            await db.SaveChangesAsync(ct);
+            return Unit.Value;
+        }, ct);
+        if (!result.IsSuccess) return result;
         await notifier.OrdersChangedAsync(ct);
-        return Unit.Value;
+        if (stockChanged) await notifier.MenuChangedAsync(ct);
+        return result;
     }
 }
 

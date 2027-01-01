@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using RestauranteApp.Application.Abstractions;
+using RestauranteApp.Domain.Entities;
 
 namespace RestauranteApp.Persistence;
 
@@ -16,6 +17,16 @@ internal sealed class TicketNumbers(AppDbContext db, ITenantProvider tenant) : I
             RETURNING value AS "Value"
             """).ToListAsync(ct);
         return last.Single() - count + 1;
+    }
+}
+
+internal sealed class InventoryStore(AppDbContext db) : IInventoryStore
+{
+    public Task<List<InventoryItem>> LockAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var keys = ids.ToArray();
+        return db.InventoryItems
+            .FromSql($"SELECT * FROM inventory_items WHERE id = ANY({keys}) ORDER BY id FOR UPDATE").ToListAsync(ct);
     }
 }
 

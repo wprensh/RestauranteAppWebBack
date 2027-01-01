@@ -23,6 +23,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<CashMovement> CashMovements => Set<CashMovement>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Refund> Refunds => Set<Refund>();
+    public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+    public DbSet<Purchase> Purchases => Set<Purchase>();
+    public DbSet<RecipeLine> RecipeLines => Set<RecipeLine>();
+
+    public async Task<Result<T>> InTransactionAsync<T>(Func<Task<Result<T>>> work, CancellationToken ct)
+    {
+        await using var transaction = await Database.BeginTransactionAsync(ct);
+        var result = await work();
+        if (result.IsSuccess) await transaction.CommitAsync(ct);
+        return result;
+    }
 
     // EF lo evalúa en cada consulta. Sin restaurante resuelto no coincide con ninguna fila.
     private Guid CurrentTenantId => tenant.TenantId ?? Guid.Empty;

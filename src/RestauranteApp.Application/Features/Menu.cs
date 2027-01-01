@@ -7,7 +7,8 @@ using RestauranteApp.Domain.Entities;
 namespace RestauranteApp.Application.Features.Menu;
 
 public sealed record ProductDto(
-    Guid Id, Guid CategoryId, string Name, string Description, decimal Price, Station Station, bool IsAvailable);
+    Guid Id, Guid CategoryId, string Name, string Description, decimal Price, Station Station, bool IsAvailable,
+    int? Portions);
 public sealed record CategoryDto(Guid Id, string Name, int SortOrder, List<ProductDto> Products);
 
 public sealed record GetMenu : IRequest<List<CategoryDto>>;
@@ -36,14 +37,26 @@ internal sealed class SaveProductValidator : AbstractValidator<SaveProduct>
 
 internal sealed class GetMenuHandler(IAppDbContext db) : IRequestHandler<GetMenu, List<CategoryDto>>
 {
-    public async Task<Result<List<CategoryDto>>> Handle(GetMenu request, CancellationToken ct) =>
-        await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ThenBy(c => c.Name)
+    public async Task<Result<List<CategoryDto>>> Handle(GetMenu request, CancellationToken ct)
+    {
+        var menu = await db.Categories.AsNoTracking().OrderBy(c => c.SortOrder).ThenBy(c => c.Name)
             .Select(c => new CategoryDto(c.Id, c.Name, c.SortOrder,
                 c.Products.Where(p => !p.IsArchived).OrderBy(p => p.Name)
                     .Select(p => new ProductDto(
-                        p.Id, p.CategoryId, p.Name, p.Description, p.Price, p.Station, p.IsAvailable))
+                        p.Id, p.CategoryId, p.Name, p.Description, p.Price, p.Station, p.IsAvailable, null))
                     .ToList()))
             .ToListAsync(ct);
+        // Porciones que alcanzan según el ingrediente más escaso. Sin receta no hay límite.
+        var portions = (await db.RecipeLines.AsNoTracking().Where(l => !l.Product!.IsArchived)
+                .Select(l => new { l.ProductId, l.Quantity, l.Item!.Stock }).ToListAsync(ct))
+            .GroupBy(l => l.ProductId)
+            .ToDictionary(g => g.Key, g => (int)Math.Min(99_999, g.Min(l => Math.Floor(l.Stock / l.Quantity))));
+        return menu.Select(c => c with
+        {
+            Products = c.Products
+                .Select(p => p with { Portions = portions.TryGetValue(p.Id, out var n) ? n : null }).ToList()
+        }).ToList();
+    }
 }
 
 internal sealed class SaveCategoryHandler(IAppDbContext db, IRealtimeNotifier notifier)
