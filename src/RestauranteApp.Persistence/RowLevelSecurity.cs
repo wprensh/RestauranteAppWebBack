@@ -2,6 +2,7 @@ namespace RestauranteApp.Persistence;
 
 internal static class RowLevelSecurity
 {
+    /// <summary>Tablas de la migración Inicial. Las nuevas se activan en su propia migración; no se agregan aquí.</summary>
     public static readonly string[] Tables =
     [
         "users", "refresh_tokens", "categories", "products", "zones", "dining_tables",

@@ -19,6 +19,20 @@ internal sealed class TicketNumbers(AppDbContext db, ITenantProvider tenant) : I
     }
 }
 
+internal sealed class Sequences(AppDbContext db, ITenantProvider tenant) : ISequences
+{
+    public async Task<int> NextAsync(string name, CancellationToken ct)
+    {
+        var tenantId = tenant.TenantId ?? throw new InvalidOperationException("No hay un restaurante resuelto.");
+        var value = await db.Database.SqlQuery<int>($"""
+            INSERT INTO sequences (tenant_id, name, value) VALUES ({tenantId}, {name}, 1)
+            ON CONFLICT (tenant_id, name) DO UPDATE SET value = sequences.value + 1
+            RETURNING value AS "Value"
+            """).ToListAsync(ct);
+        return value.Single();
+    }
+}
+
 internal sealed class TenantDirectory(AppDbContext db, IMemoryCache cache) : ITenantDirectory
 {
     public async Task<TenantInfo?> FindAsync(string slug, CancellationToken ct)

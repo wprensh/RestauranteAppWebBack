@@ -171,9 +171,103 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
 
         Assert.Empty((await t.GetAsync("/kitchen/tickets?station=Cocina")).EnumerateArray());
         await t.PostAsync($"/orders/{order}/bill", null, HttpStatusCode.NoContent);
-        await t.PostAsync($"/orders/{order}/close", null, HttpStatusCode.NoContent);
+        await t.PostAsync($"/orders/{order}/close", null, HttpStatusCode.Conflict);
+        await t.PostAsync($"/orders/{order}/payments", Pay(46000), HttpStatusCode.Conflict); // caja cerrada
+        await t.PostAsync("/cash/shifts", new { openingCash = 0 }, HttpStatusCode.Created);
+        await t.PostAsync($"/orders/{order}/payments", Pay(46000), HttpStatusCode.OK);
         Assert.Equal(JsonValueKind.Null,
             (await t.GetAsync("/floor"))[0].GetProperty("tables")[0].GetProperty("order").ValueKind);
+    }
+
+    private static object Pay(decimal amount, string method = "Efectivo", decimal tip = 0, decimal? received = null, Guid? id = null) =>
+        new { id = id ?? Guid.NewGuid(), method, amount, tip, received };
+
+    /// <summary>Mesa con una mojarra (36.000) lista para entregar.</summary>
+    private static async Task<string> ServedOrder(TenantClient t, int table = 0)
+    {
+        var product = Id(Product(await t.GetAsync("/menu"), "Mojarra frita"));
+        var order = await OpenTable(t, table);
+        await t.PostAsync($"/orders/{order}/items", new { productId = product, quantity = 1 }, HttpStatusCode.Created);
+        await t.PostAsync($"/orders/{order}/send", null, HttpStatusCode.OK);
+        foreach (var ticket in (await t.GetAsync("/kitchen/tickets?station=Cocina")).EnumerateArray())
+            if (ticket.GetProperty("items")[0].GetProperty("status").GetString() == "EnCocina")
+                await t.PostAsync($"/kitchen/tickets/{Id(ticket)}/ready", null, HttpStatusCode.NoContent);
+        return order;
+    }
+
+    private static async Task<JsonElement> Shift(TenantClient t) => (await t.GetAsync("/cash/current")).GetProperty("shift");
+
+    [Fact]
+    public async Task La_caja_cuadra_con_pagos_divididos_propina_movimientos_y_devolucion()
+    {
+        var t = await api.RegisterAsync();
+        var shift = Id(await t.PostAsync("/cash/shifts", new { openingCash = 200000 }, HttpStatusCode.Created));
+        await t.PostAsync("/cash/shifts", new { openingCash = 1 }, HttpStatusCode.Conflict);
+        var order = await ServedOrder(t);
+
+        await t.PostAsync($"/orders/{order}/payments", Pay(20000, tip: 2000, received: 21000), HttpStatusCode.BadRequest);
+        var cash = Pay(20000, tip: 2000, received: 50000);
+        var first = await t.PostAsync($"/orders/{order}/payments", cash, HttpStatusCode.OK);
+        Assert.Equal(28000, first.GetProperty("change").GetDecimal());
+        Assert.False(first.GetProperty("orderClosed").GetBoolean());
+        // La misma petición repetida no cobra de nuevo.
+        Assert.Equal(16000, (await t.PostAsync($"/orders/{order}/payments", cash, HttpStatusCode.OK)).GetProperty("balance").GetDecimal());
+        await t.PostAsync($"/orders/{order}/payments", Pay(16001), HttpStatusCode.Conflict);
+        var last = await t.PostAsync($"/orders/{order}/payments", Pay(16000, "Tarjeta"), HttpStatusCode.OK);
+        Assert.Equal(1, last.GetProperty("receiptNumber").GetInt32());
+
+        await t.PostAsync("/cash/movements", new { id = Guid.NewGuid(), isIncome = true, amount = 10000, reason = "Cambio" }, HttpStatusCode.NoContent);
+        await t.PostAsync("/cash/movements", new { id = Guid.NewGuid(), isIncome = false, amount = 30000, reason = "Hielo" }, HttpStatusCode.NoContent);
+        await t.PostAsync("/cash/movements", new { id = Guid.NewGuid(), isIncome = false, amount = 9999999, reason = "x" }, HttpStatusCode.Conflict);
+        var payment = Id((await t.GetAsync($"/orders/{order}")).GetProperty("payments")[0]);
+        await t.PostAsync("/cash/refunds", new { id = Guid.NewGuid(), paymentId = payment, amount = 5000, reason = "Plato frío" }, HttpStatusCode.NoContent);
+        await t.PostAsync("/cash/refunds", new { id = Guid.NewGuid(), paymentId = payment, amount = 15001, reason = "x" }, HttpStatusCode.Conflict);
+
+        // 200.000 + 20.000 + 2.000 de propina + 10.000 - 30.000 - 5.000
+        Assert.Equal(197000, (await Shift(t)).GetProperty("expectedCash").GetDecimal());
+        var from = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        var to = Uri.EscapeDataString(DateTimeOffset.UtcNow.AddHours(1).ToString("O"));
+        var report = await t.GetAsync($"/cash/report?from={from}&to={to}");
+        Assert.Equal(1, report.GetProperty("receipts").GetInt32());
+        Assert.Equal(36000, report.GetProperty("methods").EnumerateArray().Sum(m => m.GetProperty("sales").GetDecimal()));
+        Assert.Equal(5000, report.GetProperty("sales")[0].GetProperty("refunded").GetDecimal());
+
+        await t.PostAsync($"/cash/shifts/{shift}/close", new { countedCash = 196000 }, HttpStatusCode.BadRequest);
+        await t.PostAsync($"/cash/shifts/{shift}/close", new { countedCash = 196000, reason = "Faltó cambio" }, HttpStatusCode.NoContent);
+        await t.PostAsync($"/cash/shifts/{shift}/close", new { countedCash = 197000 }, HttpStatusCode.Conflict);
+        Assert.Equal(JsonValueKind.Null, (await Shift(t)).ValueKind);
+        Assert.Equal(-1000, (await t.GetAsync($"/cash/shifts?from={from}&to={to}"))[0].GetProperty("difference").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Dos_cobros_simultaneos_no_pagan_dos_veces_la_cuenta()
+    {
+        var t = await api.RegisterAsync();
+        await t.PostAsync("/cash/shifts", new { openingCash = 0 }, HttpStatusCode.Created);
+        var order = await ServedOrder(t);
+        var responses = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
+            t.Http.PostAsJsonAsync($"/api/v1/orders/{order}/payments", Pay(36000))));
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.All(responses.Where(r => !r.IsSuccessStatusCode), r => Assert.Equal(HttpStatusCode.Conflict, r.StatusCode));
+        Assert.Equal(36000, (await Shift(t)).GetProperty("expectedCash").GetDecimal());
+    }
+
+    [Fact]
+    public async Task La_caja_de_un_restaurante_no_se_ve_desde_otro()
+    {
+        var a = await api.RegisterAsync();
+        var b = await api.RegisterAsync();
+        var shift = Id(await a.PostAsync("/cash/shifts", new { openingCash = 70000 }, HttpStatusCode.Created));
+        var order = await ServedOrder(a);
+        await b.PostAsync("/cash/shifts", new { openingCash = 0 }, HttpStatusCode.Created);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await b.Http.GetAsync($"/api/v1/cash/shifts/{shift}")).StatusCode);
+        await b.PostAsync($"/cash/shifts/{shift}/close", new { countedCash = 70000 }, HttpStatusCode.NotFound);
+        await b.PostAsync($"/orders/{order}/payments", Pay(36000), HttpStatusCode.NotFound);
+        await a.PostAsync($"/orders/{order}/payments", Pay(36000), HttpStatusCode.OK);
+        var payment = Id((await a.GetAsync($"/orders/{order}")).GetProperty("payments")[0]);
+        await b.PostAsync("/cash/refunds", new { id = Guid.NewGuid(), paymentId = payment, amount = 1, reason = "x" }, HttpStatusCode.NotFound);
+        Assert.Equal(0, (await Shift(b)).GetProperty("expectedCash").GetDecimal());
     }
 
     [Fact]
@@ -206,6 +300,9 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/kitchen/tickets?station=Cocina")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await http.PostAsync($"/api/v1/orders/{orderOfAdmin}/close", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/cash/current")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await http.PostAsJsonAsync($"/api/v1/orders/{orderOfAdmin}/payments", Pay(1))).StatusCode);
     }
 
     [Fact]

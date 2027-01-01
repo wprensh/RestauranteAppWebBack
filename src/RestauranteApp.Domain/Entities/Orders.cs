@@ -10,6 +10,7 @@ public sealed class Order : TenantEntity
 {
     private readonly List<OrderItem> _items = [];
     private readonly List<KitchenTicket> _tickets = [];
+    private readonly List<Payment> _payments = [];
 
     public Guid TableId { get; init; }
     public DiningTable? Table { get; init; }
@@ -19,11 +20,18 @@ public sealed class Order : TenantEntity
     public OrderStatus Status { get; private set; } = OrderStatus.Abierta;
     public DateTimeOffset OpenedAt { get; init; }
     public DateTimeOffset? ClosedAt { get; private set; }
+    public decimal PaidAmount { get; private set; }
+    public int? ReceiptNumber { get; private set; }
+    /// <summary>Cambia con cada modificación: impide, por ejemplo, agregar un plato mientras se cobra.</summary>
+    public int Revision { get; private set; }
     public IReadOnlyCollection<OrderItem> Items => _items;
     public IReadOnlyCollection<KitchenTicket> Tickets => _tickets;
+    public IReadOnlyCollection<Payment> Payments => _payments;
 
     public bool IsOpen => ClosedAt is null;
     public decimal Total => _items.Where(i => i.Status != ItemStatus.Anulado).Sum(i => i.UnitPrice * i.Quantity);
+
+    public decimal Balance => Total - PaidAmount;
 
     public Result<OrderItem> AddItem(Product product, int quantity, string notes, int? seat, DateTimeOffset now)
     {
@@ -40,6 +48,7 @@ public sealed class Order : TenantEntity
             Station = product.Station, Quantity = quantity, Notes = notes, Seat = seat, CreatedAt = now
         };
         _items.Add(item);
+        Revision++;
         return item;
     }
 
@@ -49,6 +58,7 @@ public sealed class Order : TenantEntity
         if (Find(itemId) is not { } item) return Error.NotFound("El producto del pedido");
         if (item.Status != ItemStatus.SinEnviar) return AlreadySent();
         item.Quantity = quantity;
+        Revision++;
         item.Notes = notes;
         return item;
     }
@@ -59,6 +69,7 @@ public sealed class Order : TenantEntity
         if (Find(itemId) is not { } item) return Error.NotFound("El producto del pedido");
         if (item.Status != ItemStatus.SinEnviar) return AlreadySent();
         _items.Remove(item);
+        Revision++;
         return item;
     }
 
@@ -88,6 +99,7 @@ public sealed class Order : TenantEntity
             created.Add(ticket);
         }
         _tickets.AddRange(created);
+        Revision++;
         return created;
     }
 
@@ -106,7 +118,10 @@ public sealed class Order : TenantEntity
         if (Find(itemId) is not { } item) return Error.NotFound("El producto del pedido");
         if (item.Status is ItemStatus.SinEnviar or ItemStatus.Anulado)
             return Error.Conflict("no_se_puede_anular", "Solo se anula un producto ya enviado.");
+        if (Total - item.UnitPrice * item.Quantity < PaidAmount)
+            return Error.Conflict("ya_pagado", "Ese producto ya se pagó. Cierra la cuenta y haz una devolución.");
         item.Status = ItemStatus.Anulado;
+        Revision++;
         item.CancelReason = reason;
         return item;
     }
@@ -124,12 +139,34 @@ public sealed class Order : TenantEntity
 
     public bool HasConsumption => _items.Any(i => i.Status != ItemStatus.Anulado);
 
-    public Result<Unit> Close(DateTimeOffset now)
+    private bool HasPendingItems => _items.Any(i => i.Status is ItemStatus.SinEnviar or ItemStatus.EnCocina);
+
+    /// <summary>La cuenta se cierra sola al completar el pago, salvo que cocina aún tenga algo.</summary>
+    public bool ClosesWith(decimal amount) => amount == Balance && !HasPendingItems;
+
+    /// <param name="receipt">Número de recibo. Solo se usa si este pago cierra la cuenta.</param>
+    public Result<Unit> Pay(decimal amount, int? receipt, DateTimeOffset now)
     {
         if (!IsOpen) return Closed();
-        if (_items.Any(i => i.Status is ItemStatus.SinEnviar or ItemStatus.EnCocina))
+        if (_items.Any(i => i.Status == ItemStatus.SinEnviar))
+            return Error.Conflict("hay_sin_enviar", "Envía o quita los productos pendientes antes de cobrar.");
+        if (amount > Balance)
+            return Error.Conflict("pago_excesivo", "El pago supera lo que falta por pagar. Actualiza la cuenta.");
+        var closes = ClosesWith(amount);
+        PaidAmount += amount;
+        Revision++;
+        return closes ? Close(receipt, now) : Unit.Value;
+    }
+
+    public Result<Unit> Close(int? receipt, DateTimeOffset now)
+    {
+        if (!IsOpen) return Closed();
+        if (HasPendingItems)
             return Error.Conflict("hay_pendientes", "Hay productos sin enviar o todavía en cocina.");
+        if (Balance > 0) return Error.Conflict("falta_pagar", "La cuenta todavía no está pagada.");
         Status = HasConsumption ? OrderStatus.Cerrada : OrderStatus.Liberada;
+        ReceiptNumber = HasConsumption ? receipt : null;
+        Revision++;
         ClosedAt = now;
         return Unit.Value;
     }

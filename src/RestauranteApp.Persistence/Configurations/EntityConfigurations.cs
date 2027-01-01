@@ -130,6 +130,9 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         b.Ignore(o => o.IsOpen);
         b.Ignore(o => o.Total);
         b.Ignore(o => o.HasConsumption);
+        b.Ignore(o => o.Balance);
+        b.Property(o => o.PaidAmount).HasPrecision(12, 2);
+        b.HasIndex(o => new { o.TenantId, o.ClosedAt });
         b.Property(o => o.Status).HasConversion<string>().HasMaxLength(20);
         b.HasOne(o => o.Table).WithMany().HasForeignKey(o => o.TableId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne(o => o.Waiter).WithMany().HasForeignKey(o => o.WaiterId).OnDelete(DeleteBehavior.Restrict);

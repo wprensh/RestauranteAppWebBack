@@ -1,5 +1,6 @@
 using RestauranteApp.Api.Http;
 using RestauranteApp.Application.Abstractions;
+using RestauranteApp.Application.Features.Cash;
 using RestauranteApp.Application.Features.Floor;
 using RestauranteApp.Application.Features.Kitchen;
 using RestauranteApp.Application.Features.Menu;
@@ -21,6 +22,9 @@ public sealed record AddItemBody(Guid ProductId, int Quantity, string? Notes, in
 public sealed record ChangeItemBody(int Quantity, string? Notes);
 public sealed record ReasonBody(string Reason);
 public sealed record ReadyBody(bool Ready);
+public sealed record PaymentBody(
+    Guid Id, PaymentMethod Method, decimal Amount, decimal Tip, decimal? Received, string? Reference);
+public sealed record CloseShiftBody(decimal CountedCash, string? Reason);
 
 internal static class AppEndpoints
 {
@@ -31,6 +35,30 @@ internal static class AppEndpoints
         MapUsers(api);
         MapOrders(api);
         MapKitchen(api);
+        MapCash(api);
+    }
+
+    private static void MapCash(IEndpointRouteBuilder api)
+    {
+        api.MapPost("/orders/{id:guid}/payments", async (Guid id, PaymentBody b, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new PayOrder(id, b.Id, b.Method, b.Amount, b.Tip, b.Received, b.Reference), ct)).ToHttp())
+            .WithTags("Caja").RequireAuthorization(Policies.Cash);
+
+        var g = api.MapGroup("/cash").WithTags("Caja").RequireAuthorization(Policies.Cash);
+        g.MapGet("/current", async (IDispatcher d, CancellationToken ct) => (await d.Send(new GetCurrentShift(), ct)).ToHttp());
+        g.MapGet("/shifts", async (DateTimeOffset from, DateTimeOffset to, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new ListShifts(from, to), ct)).ToHttp());
+        g.MapGet("/shifts/{id:guid}", async (Guid id, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new GetShift(id), ct)).ToHttp());
+        g.MapGet("/report", async (DateTimeOffset from, DateTimeOffset to, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new GetCashReport(from, to), ct)).ToHttp());
+        g.MapPost("/shifts", async (OpenShift b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToCreated());
+        g.MapPost("/shifts/{id:guid}/close", async (Guid id, CloseShiftBody b, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new CloseShift(id, b.CountedCash, b.Reason), ct)).ToHttp());
+        g.MapPost("/movements", async (AddCashMovement b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToHttp());
+        // La devolución saca dinero de una venta ya cerrada: solo administración.
+        g.MapPost("/refunds", async (RefundPayment b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToHttp())
+            .RequireAuthorization(Policies.Admin);
     }
 
     private static void MapMenu(IEndpointRouteBuilder api)

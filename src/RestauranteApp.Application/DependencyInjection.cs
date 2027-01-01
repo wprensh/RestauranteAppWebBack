@@ -11,6 +11,7 @@ public static class DependencyInjection
     {
         services.AddScoped<IDispatcher, Dispatcher>();
         services.AddScoped<Features.Orders.OrderAccess>();
+        services.AddScoped<Features.Cash.CashTotals>();
         Type[] open = [typeof(IRequestHandler<,>), typeof(IValidator<>)];
         foreach (var type in typeof(DependencyInjection).Assembly.GetTypes()
                      .Where(t => t is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false }))

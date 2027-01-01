@@ -20,6 +20,7 @@ public static class DependencyInjection
         });
         services.AddScoped<IAppDbContext>(p => p.GetRequiredService<AppDbContext>());
         services.AddScoped<ITicketNumbers, TicketNumbers>();
+        services.AddScoped<ISequences, Sequences>();
         services.AddScoped<ITenantDirectory, TenantDirectory>();
         return services;
     }

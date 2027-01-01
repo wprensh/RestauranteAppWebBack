@@ -37,6 +37,10 @@ public interface IAppDbContext
     DbSet<Order> Orders { get; }
     DbSet<OrderItem> OrderItems { get; }
     DbSet<KitchenTicket> KitchenTickets { get; }
+    DbSet<CashShift> CashShifts { get; }
+    DbSet<CashMovement> CashMovements { get; }
+    DbSet<Payment> Payments { get; }
+    DbSet<Refund> Refunds { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 
@@ -44,6 +48,15 @@ public interface ITicketNumbers
 {
     /// <summary>Reserva <paramref name="count"/> números consecutivos y devuelve el primero.</summary>
     Task<int> ReserveAsync(int count, CancellationToken ct);
+}
+
+public interface ISequences
+{
+    public const string Receipt = "recibo";
+    public const string Shift = "turno";
+
+    /// <summary>Siguiente número. Si la operación falla después, el número queda sin usar.</summary>
+    Task<int> NextAsync(string name, CancellationToken ct);
 }
 
 public interface IPasswordService

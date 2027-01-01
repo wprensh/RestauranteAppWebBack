@@ -11,7 +11,11 @@ public sealed record OrderItemDto(
     Station Station, ItemStatus Status, string? CancelReason);
 public sealed record OrderDto(
     Guid Id, Guid TableId, int TableNumber, Guid WaiterId, string WaiterName, int Guests, OrderStatus Status,
-    DateTimeOffset OpenedAt, decimal Total, List<OrderItemDto> Items);
+    DateTimeOffset OpenedAt, DateTimeOffset? ClosedAt, int? ReceiptNumber, decimal Total, decimal Paid,
+    List<OrderItemDto> Items, List<PaymentDto> Payments);
+public sealed record PaymentDto(
+    Guid Id, PaymentMethod Method, decimal Amount, decimal Tip, decimal? Received, string Reference,
+    decimal Refunded, DateTimeOffset CreatedAt);
 
 public sealed record GetOrder(Guid Id) : IRequest<OrderDto>;
 public sealed record OpenOrder(Guid TableId, int Guests) : IRequest<Guid>;
@@ -75,10 +79,13 @@ internal sealed class GetOrderHandler(IAppDbContext db) : IRequestHandler<GetOrd
     {
         var order = await db.Orders.AsNoTracking().Where(o => o.Id == request.Id)
             .Select(o => new OrderDto(o.Id, o.TableId, o.Table!.Number, o.WaiterId, o.Waiter!.Name, o.Guests, o.Status,
-                o.OpenedAt, o.Items.Where(i => i.Status != ItemStatus.Anulado).Sum(i => i.UnitPrice * i.Quantity),
+                o.OpenedAt, o.ClosedAt, o.ReceiptNumber,
+                o.Items.Where(i => i.Status != ItemStatus.Anulado).Sum(i => i.UnitPrice * i.Quantity), o.PaidAmount,
                 o.Items.OrderBy(i => i.CreatedAt).ThenBy(i => i.Id)
                     .Select(i => new OrderItemDto(i.Id, i.ProductId, i.ProductName, i.UnitPrice, i.Quantity, i.Notes,
-                        i.Seat, i.Station, i.Status, i.CancelReason)).ToList()))
+                        i.Seat, i.Station, i.Status, i.CancelReason)).ToList(),
+                o.Payments.OrderBy(p => p.CreatedAt).Select(p => new PaymentDto(
+                    p.Id, p.Method, p.Amount, p.Tip, p.Received, p.Reference, p.RefundedAmount, p.CreatedAt)).ToList()))
             .FirstOrDefaultAsync(ct);
         return order is null ? Error.NotFound("La cuenta") : order;
     }
@@ -221,8 +228,8 @@ internal sealed class RequestBillHandler(IAppDbContext db, OrderAccess access, I
 }
 
 internal sealed class CloseOrderHandler(
-    IAppDbContext db, OrderAccess access, ICurrentUser me, IRealtimeNotifier notifier, TimeProvider clock)
-    : IRequestHandler<CloseOrder, Unit>
+    IAppDbContext db, OrderAccess access, ICurrentUser me, ISequences sequences, IRealtimeNotifier notifier,
+    TimeProvider clock) : IRequestHandler<CloseOrder, Unit>
 {
     public async Task<Result<Unit>> Handle(CloseOrder request, CancellationToken ct)
     {
@@ -231,7 +238,9 @@ internal sealed class CloseOrderHandler(
         // El mesero solo puede liberar una mesa sin consumo.
         if (me.Role == UserRole.Mesero && order.Value.HasConsumption)
             return Error.Forbidden("Solo caja puede cerrar una cuenta con consumo.");
-        var result = order.Value.Close(clock.GetUtcNow());
+        int? receipt = order.Value.HasConsumption && order.Value.ClosesWith(0)
+            ? await sequences.NextAsync(ISequences.Receipt, ct) : null;
+        var result = order.Value.Close(receipt, clock.GetUtcNow());
         if (!result.IsSuccess) return result;
         await db.SaveChangesAsync(ct);
         await notifier.OrdersChangedAsync(ct);

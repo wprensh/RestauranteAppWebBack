@@ -65,12 +65,67 @@ public sealed class OrderTests
         var item = order.AddItem(Dish(), 1, "", null, Now).Value;
         Assert.Equal("hay_sin_enviar", order.RequestBill().Error!.Code);
         order.Send(Numbers, Now);
-        Assert.Equal("hay_pendientes", order.Close(Now).Error!.Code);
+        Assert.Equal("hay_pendientes", order.Close(1, Now).Error!.Code);
         item.SetReady(true);
         order.Deliver(item.Id);
-        Assert.True(order.Close(Now).IsSuccess);
+        Assert.Equal("falta_pagar", order.Close(1, Now).Error!.Code);
+        Assert.True(order.Pay(36000, 1, Now).IsSuccess);
         Assert.Equal(OrderStatus.Cerrada, order.Status);
         Assert.False(order.AddItem(Dish(), 1, "", null, Now).IsSuccess);
+    }
+
+    private static (Order Order, OrderItem Item) ReadyOrder(decimal price)
+    {
+        var order = NewOrder();
+        var item = order.AddItem(Dish(price: price), 1, "", null, Now).Value;
+        order.Send(Numbers, Now);
+        item.SetReady(true);
+        return (order, item);
+    }
+
+    [Fact]
+    public void La_cuenta_se_cierra_con_el_ultimo_pago_y_no_antes()
+    {
+        var (order, item) = ReadyOrder(50000);
+        Assert.Equal("pago_excesivo", order.Pay(50001, 7, Now).Error!.Code);
+        Assert.True(order.Pay(20000, null, Now).IsSuccess);
+        Assert.True(order.IsOpen);
+        Assert.Equal(30000, order.Balance);
+        Assert.Equal("ya_pagado", order.Cancel(item.Id, "Cambio de idea").Error!.Code);
+        Assert.True(order.Pay(30000, 7, Now).IsSuccess);
+        Assert.Equal((OrderStatus.Cerrada, 7), (order.Status, order.ReceiptNumber));
+        Assert.Equal("cuenta_cerrada", order.Pay(1, 8, Now).Error!.Code);
+    }
+
+    [Fact]
+    public void Pagada_con_platos_en_cocina_espera_para_cerrarse()
+    {
+        var order = NewOrder();
+        var item = order.AddItem(Dish(), 1, "", null, Now).Value;
+        Assert.Equal("hay_sin_enviar", order.Pay(36000, 1, Now).Error!.Code);
+        order.Send(Numbers, Now);
+        Assert.True(order.Pay(36000, 1, Now).IsSuccess);
+        Assert.True(order.IsOpen);
+        item.SetReady(true);
+        Assert.True(order.Close(1, Now).IsSuccess);
+    }
+
+    [Fact]
+    public void El_turno_exige_motivo_si_el_conteo_no_coincide_y_no_se_cierra_dos_veces()
+    {
+        var shift = new CashShift { OpeningCash = 100000, OpenedAt = Now };
+        Assert.Equal("falta_motivo", shift.Close(100000, 96000, " ", Guid.NewGuid(), Now).Error!.Code);
+        Assert.True(shift.Close(100000, 96000, "Faltó cambio", Guid.NewGuid(), Now).IsSuccess);
+        Assert.Equal("turno_cerrado", shift.Close(100000, 100000, null, Guid.NewGuid(), Now).Error!.Code);
+    }
+
+    [Fact]
+    public void No_se_devuelve_mas_de_lo_pagado()
+    {
+        var payment = new Payment { Amount = 30000, Tip = 3000 };
+        Assert.True(payment.Refund(Guid.NewGuid(), Guid.NewGuid(), 20000, "Plato frío", Guid.NewGuid(), Now).IsSuccess);
+        Assert.Equal("devolucion_excesiva",
+            payment.Refund(Guid.NewGuid(), Guid.NewGuid(), 10001, "Otra", Guid.NewGuid(), Now).Error!.Code);
     }
 
     [Fact]
