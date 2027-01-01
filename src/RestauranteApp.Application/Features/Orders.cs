@@ -61,7 +61,7 @@ internal sealed class OrderAccess(IAppDbContext db, ICurrentUser me)
     public async Task<Result<Order>> LoadAsync(Guid id, CancellationToken ct)
     {
         var order = await db.Orders.Include(o => o.Items).Include(o => o.Tickets)
-            .AsSplitQuery().FirstOrDefaultAsync(o => o.Id == id, ct);
+            .FirstOrDefaultAsync(o => o.Id == id, ct);
         if (order is null) return Error.NotFound("La cuenta");
         if (me.Role == UserRole.Mesero && order.WaiterId != me.Id)
             return Error.Forbidden("Esta mesa la atiende otra persona.");

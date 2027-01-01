@@ -10,8 +10,8 @@ jobs:
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with: { dotnet-version: 9.0.x }
       - run: dotnet tool install --global dotnet-ef --version "9.0.*"
       - name: Crear la migración y subirla a la misma rama

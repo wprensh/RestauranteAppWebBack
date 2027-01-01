@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Permite usar este proyecto como inicio de `dotnet ef` -->
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../RestauranteApp.Application/RestauranteApp.Application.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />

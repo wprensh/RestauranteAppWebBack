@@ -14,8 +14,8 @@ jobs:
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with: { dotnet-version: 9.0.x }
       - run: dotnet build RestauranteApp.sln -c Release
       - run: psql -h localhost -U postgres -d restaurante -v ON_ERROR_STOP=1 -f db/01-app-role.sql
