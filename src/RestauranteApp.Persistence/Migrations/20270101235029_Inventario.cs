@@ -224,6 +224,9 @@ namespace RestauranteApp.Persistence.Migrations
                 name: "ix_stock_movements_user_id",
                 table: "stock_movements",
                 column: "user_id");
+
+            foreach (var table in new[] { "inventory_items", "stock_movements", "purchases", "recipe_lines" })
+                migrationBuilder.Sql(RowLevelSecurity.Enable(table));
         }
 
         /// <inheritdoc />
