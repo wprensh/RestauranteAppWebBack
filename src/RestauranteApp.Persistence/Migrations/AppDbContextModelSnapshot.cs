@@ -222,6 +222,61 @@ namespace RestauranteApp.Persistence.Migrations
                     b.ToTable("dining_tables", (string)null);
                 });
 
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.InventoryItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("AverageCost")
+                        .HasPrecision(14, 4)
+                        .HasColumnType("numeric(14,4)")
+                        .HasColumnName("average_cost");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_archived");
+
+                    b.Property<decimal>("MinStock")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("min_stock");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("name");
+
+                    b.Property<decimal>("Stock")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("stock");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("unit");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inventory_items");
+
+                    b.HasIndex("TenantId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ix_inventory_items_tenant_id_name")
+                        .HasFilter("is_archived = false");
+
+                    b.ToTable("inventory_items", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_inventory_items_stock", "stock >= 0");
+                        });
+                });
+
             modelBuilder.Entity("RestauranteApp.Domain.Entities.KitchenTicket", b =>
                 {
                     b.Property<Guid>("Id")
@@ -411,6 +466,11 @@ namespace RestauranteApp.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("ticket_id");
 
+                    b.Property<decimal?>("UnitCost")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("unit_cost");
+
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)")
@@ -588,6 +648,89 @@ namespace RestauranteApp.Persistence.Migrations
                     b.ToTable("products", (string)null);
                 });
 
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.Purchase", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Supplier")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("supplier");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(14, 2)
+                        .HasColumnType("numeric(14,2)")
+                        .HasColumnName("total");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_purchases");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_purchases_user_id");
+
+                    b.HasIndex("TenantId", "CreatedAt")
+                        .HasDatabaseName("ix_purchases_tenant_id_created_at");
+
+                    b.ToTable("purchases", (string)null);
+                });
+
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.RecipeLine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("item_id");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("product_id");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("quantity");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_recipe_lines");
+
+                    b.HasIndex("ItemId")
+                        .HasDatabaseName("ix_recipe_lines_item_id");
+
+                    b.HasIndex("ProductId")
+                        .HasDatabaseName("ix_recipe_lines_product_id");
+
+                    b.HasIndex("TenantId", "ItemId")
+                        .HasDatabaseName("ix_recipe_lines_tenant_id_item_id");
+
+                    b.HasIndex("TenantId", "ProductId", "ItemId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_recipe_lines_tenant_id_product_id_item_id");
+
+                    b.ToTable("recipe_lines", (string)null);
+                });
+
             modelBuilder.Entity("RestauranteApp.Domain.Entities.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -729,6 +872,87 @@ namespace RestauranteApp.Persistence.Migrations
                         .HasName("pk_sequences");
 
                     b.ToTable("sequences", (string)null);
+                });
+
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.StockMovement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid?>("OrderItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("order_item_id");
+
+                    b.Property<Guid?>("PurchaseId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("purchase_id");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("quantity");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reason");
+
+                    b.Property<decimal>("StockAfter")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("stock_after");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(14, 4)
+                        .HasColumnType("numeric(14,4)")
+                        .HasColumnName("unit_cost");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stock_movements");
+
+                    b.HasIndex("ItemId")
+                        .HasDatabaseName("ix_stock_movements_item_id");
+
+                    b.HasIndex("OrderItemId")
+                        .HasDatabaseName("ix_stock_movements_order_item_id");
+
+                    b.HasIndex("PurchaseId")
+                        .HasDatabaseName("ix_stock_movements_purchase_id");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_stock_movements_user_id");
+
+                    b.HasIndex("TenantId", "OrderItemId")
+                        .HasDatabaseName("ix_stock_movements_tenant_id_order_item_id");
+
+                    b.HasIndex("TenantId", "ItemId", "CreatedAt")
+                        .HasDatabaseName("ix_stock_movements_tenant_id_item_id_created_at");
+
+                    b.ToTable("stock_movements", (string)null);
                 });
 
             modelBuilder.Entity("RestauranteApp.Domain.Entities.Tenant", b =>
@@ -959,6 +1183,16 @@ namespace RestauranteApp.Persistence.Migrations
                     b.Navigation("Zone");
                 });
 
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.InventoryItem", b =>
+                {
+                    b.HasOne("RestauranteApp.Domain.Entities.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inventory_items_tenants_tenant_id");
+                });
+
             modelBuilder.Entity("RestauranteApp.Domain.Entities.KitchenTicket", b =>
                 {
                     b.HasOne("RestauranteApp.Domain.Entities.Order", "Order")
@@ -1090,6 +1324,51 @@ namespace RestauranteApp.Persistence.Migrations
                     b.Navigation("Category");
                 });
 
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.Purchase", b =>
+                {
+                    b.HasOne("RestauranteApp.Domain.Entities.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchases_tenants_tenant_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchases_users_user_id");
+                });
+
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.RecipeLine", b =>
+                {
+                    b.HasOne("RestauranteApp.Domain.Entities.InventoryItem", "Item")
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_recipe_lines_inventory_items_item_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_recipe_lines_products_product_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_recipe_lines_tenants_tenant_id");
+
+                    b.Navigation("Item");
+
+                    b.Navigation("Product");
+                });
+
             modelBuilder.Entity("RestauranteApp.Domain.Entities.RefreshToken", b =>
                 {
                     b.HasOne("RestauranteApp.Domain.Entities.Tenant", null)
@@ -1148,6 +1427,44 @@ namespace RestauranteApp.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_sequences_tenants_tenant_id");
+                });
+
+            modelBuilder.Entity("RestauranteApp.Domain.Entities.StockMovement", b =>
+                {
+                    b.HasOne("RestauranteApp.Domain.Entities.InventoryItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movements_inventory_items_item_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.OrderItem", null)
+                        .WithMany()
+                        .HasForeignKey("OrderItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_movements_order_items_order_item_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.Purchase", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_movements_purchases_purchase_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.Tenant", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movements_tenants_tenant_id");
+
+                    b.HasOne("RestauranteApp.Domain.Entities.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movements_users_user_id");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("RestauranteApp.Domain.Entities.TicketCounter", b =>
