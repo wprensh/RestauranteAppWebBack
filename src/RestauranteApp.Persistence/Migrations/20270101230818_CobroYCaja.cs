@@ -314,6 +314,9 @@ namespace RestauranteApp.Persistence.Migrations
                 name: "ix_refunds_user_id",
                 table: "refunds",
                 column: "user_id");
+
+            foreach (var table in new[] { "cash_shifts", "cash_movements", "payments", "refunds", "sequences" })
+                migrationBuilder.Sql(RowLevelSecurity.Enable(table));
         }
 
         /// <inheritdoc />
