@@ -443,6 +443,10 @@ namespace RestauranteApp.Persistence.Migrations
                 name: "ix_zones_tenant_id_sort_order",
                 table: "zones",
                 columns: new[] { "tenant_id", "sort_order" });
+
+            // Segunda barrera entre restaurantes, dentro de PostgreSQL.
+            foreach (var table in RowLevelSecurity.Tables)
+                migrationBuilder.Sql(RowLevelSecurity.Enable(table));
         }
 
         /// <inheritdoc />
