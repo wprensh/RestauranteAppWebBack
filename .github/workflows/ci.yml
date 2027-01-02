@@ -28,5 +28,5 @@ jobs:
         if: failure()
         run: |
           [ -f pruebas.log ] || exit 0
-          texto=$(grep -A14 -E '^\s+Failed |error' pruebas.log | head -c 12000 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          texto=$( (grep -A3 'unhandled exception' pruebas.log | grep -v 'concurrency' | head -c 4000; grep -A14 -E '^\s+Failed |error' pruebas.log) | head -c 12000 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           echo "::error title=Pruebas::$texto"
