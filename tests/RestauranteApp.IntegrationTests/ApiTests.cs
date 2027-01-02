@@ -364,6 +364,39 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task Un_ingrediente_sin_contar_da_costo_pero_no_limita_hasta_el_primer_conteo()
+    {
+        var t = await api.RegisterAsync();
+        var shrimp = Id(await t.PostAsync("/inventory/items",
+            new { name = "Camarón", unit = "Gramo", minStock = 0, openingValue = 0 }, HttpStatusCode.Created));
+        Assert.Equal(HttpStatusCode.NoContent, (await t.Http.PutAsJsonAsync($"/api/v1/inventory/items/{shrimp}",
+            new { name = "Camarón", minStock = 0, referenceCost = 32 })).StatusCode);
+        var dish = Id(Product(await t.GetAsync("/menu"), "Cazuela de mariscos"));
+        await SetRecipe(t, dish, (shrimp, 120));
+        var product = Product(await t.GetAsync("/menu"), "Cazuela de mariscos");
+        Assert.True(product.GetProperty("hasRecipe").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, product.GetProperty("portions").ValueKind);
+
+        var order = await OpenTable(t);
+        await Draft(t, order, dish, 3);
+        await t.PostAsync($"/orders/{order}/send", null, HttpStatusCode.OK);
+        var item = await Stock(t, shrimp);
+        Assert.Equal((0m, 32m, false), (item.GetProperty("stock").GetDecimal(),
+            item.GetProperty("averageCost").GetDecimal(), item.GetProperty("isTracked").GetBoolean()));
+        Assert.Empty((await t.GetAsync($"/inventory/items/{shrimp}/movements")).EnumerateArray());
+        await t.PostAsync("/inventory/waste", new { id = Guid.NewGuid(), itemId = shrimp, quantity = 1, reason = "x" }, HttpStatusCode.Conflict);
+
+        await t.PostAsync("/inventory/counts", new { id = Guid.NewGuid(), itemId = shrimp, counted = 250 }, HttpStatusCode.NoContent);
+        Assert.Equal(2, Product(await t.GetAsync("/menu"), "Cazuela de mariscos").GetProperty("portions").GetInt32());
+        await Draft(t, order, dish, 3);
+        await t.PostAsync($"/orders/{order}/send", null, HttpStatusCode.Conflict);
+
+        // Con existencias reales, el costo sale de las compras.
+        await t.Http.PutAsJsonAsync($"/api/v1/inventory/items/{shrimp}", new { name = "Camarón", minStock = 0, referenceCost = 1 });
+        Assert.Equal(32, (await Stock(t, shrimp)).GetProperty("averageCost").GetDecimal());
+    }
+
+    [Fact]
     public async Task El_inventario_es_de_cada_restaurante()
     {
         var a = await api.RegisterAsync();

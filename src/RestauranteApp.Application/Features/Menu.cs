@@ -8,7 +8,7 @@ namespace RestauranteApp.Application.Features.Menu;
 
 public sealed record ProductDto(
     Guid Id, Guid CategoryId, string Name, string Description, decimal Price, Station Station, bool IsAvailable,
-    int? Portions);
+    int? Portions, bool HasRecipe);
 public sealed record CategoryDto(Guid Id, string Name, int SortOrder, List<ProductDto> Products);
 
 public sealed record GetMenu : IRequest<List<CategoryDto>>;
@@ -43,18 +43,20 @@ internal sealed class GetMenuHandler(IAppDbContext db) : IRequestHandler<GetMenu
             .Select(c => new CategoryDto(c.Id, c.Name, c.SortOrder,
                 c.Products.Where(p => !p.IsArchived).OrderBy(p => p.Name)
                     .Select(p => new ProductDto(
-                        p.Id, p.CategoryId, p.Name, p.Description, p.Price, p.Station, p.IsAvailable, null))
+                        p.Id, p.CategoryId, p.Name, p.Description, p.Price, p.Station, p.IsAvailable, null, false))
                     .ToList()))
             .ToListAsync(ct);
-        // Porciones que alcanzan según el ingrediente más escaso. Sin receta no hay límite.
+        // Porciones que alcanzan según el ingrediente más escaso. Lo que nadie ha contado no limita.
         var portions = (await db.RecipeLines.AsNoTracking().Where(l => !l.Product!.IsArchived)
-                .Select(l => new { l.ProductId, l.Quantity, l.Item!.Stock }).ToListAsync(ct))
+                .Select(l => new { l.ProductId, l.Quantity, l.Item!.Stock, l.Item.IsTracked }).ToListAsync(ct))
             .GroupBy(l => l.ProductId)
-            .ToDictionary(g => g.Key, g => (int)Math.Min(99_999, g.Min(l => Math.Floor(l.Stock / l.Quantity))));
+            .ToDictionary(g => g.Key, g => g.Any(l => l.IsTracked)
+                ? (int?)Math.Min(99_999, g.Where(l => l.IsTracked).Min(l => Math.Floor(l.Stock / l.Quantity)))
+                : null);
         return menu.Select(c => c with
         {
             Products = c.Products
-                .Select(p => p with { Portions = portions.TryGetValue(p.Id, out var n) ? n : null }).ToList()
+                .Select(p => p with { Portions = portions.GetValueOrDefault(p.Id), HasRecipe = portions.ContainsKey(p.Id) }).ToList()
         }).ToList();
     }
 }

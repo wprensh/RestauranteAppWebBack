@@ -22,7 +22,7 @@ public sealed record PasswordBody(string Password);
 public sealed record AddItemBody(Guid ProductId, int Quantity, string? Notes, int? Seat);
 public sealed record ChangeItemBody(int Quantity, string? Notes);
 public sealed record CancelBody(string Reason, bool Restock);
-public sealed record InventoryItemBody(string Name, decimal MinStock);
+public sealed record InventoryItemBody(string Name, decimal MinStock, decimal? ReferenceCost);
 public sealed record RecipeBody(List<RecipeInput> Lines);
 public sealed record ReadyBody(bool Ready);
 public sealed record PaymentBody(
@@ -63,7 +63,7 @@ internal static class AppEndpoints
         g.MapPost("/items", async (CreateInventoryItem b, IDispatcher d, CancellationToken ct) => (await d.Send(b, ct)).ToCreated())
             .RequireAuthorization(Policies.Admin);
         g.MapPut("/items/{id:guid}", async (Guid id, InventoryItemBody b, IDispatcher d, CancellationToken ct) =>
-            (await d.Send(new UpdateInventoryItem(id, b.Name, b.MinStock), ct)).ToHttp()).RequireAuthorization(Policies.Admin);
+            (await d.Send(new UpdateInventoryItem(id, b.Name, b.MinStock, b.ReferenceCost), ct)).ToHttp()).RequireAuthorization(Policies.Admin);
         g.MapDelete("/items/{id:guid}", async (Guid id, IDispatcher d, CancellationToken ct) =>
             (await d.Send(new ArchiveInventoryItem(id), ct)).ToHttp()).RequireAuthorization(Policies.Admin);
     }

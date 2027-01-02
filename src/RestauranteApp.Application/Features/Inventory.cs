@@ -8,18 +8,18 @@ namespace RestauranteApp.Application.Features.Inventory;
 
 /// <param name="AverageCost">Nulo si quien consulta no administra: los costos no se exponen a todo el equipo.</param>
 public sealed record InventoryItemDto(
-    Guid Id, string Name, StockUnit Unit, decimal Stock, decimal MinStock, decimal? AverageCost);
+    Guid Id, string Name, StockUnit Unit, decimal Stock, decimal MinStock, decimal? AverageCost, bool IsTracked);
 public sealed record StockMovementDto(
     Guid Id, MovementKind Kind, decimal Quantity, decimal StockAfter, string Reason, string UserName, DateTimeOffset CreatedAt);
 public sealed record RecipeLineDto(
-    Guid ItemId, string Name, StockUnit Unit, decimal Quantity, decimal Stock, decimal AverageCost);
+    Guid ItemId, string Name, StockUnit Unit, decimal Quantity, decimal Stock, decimal AverageCost, bool IsTracked);
 public sealed record RecipeDto(Guid ProductId, string ProductName, decimal Price, List<RecipeLineDto> Lines);
 
 public sealed record ListInventory : IRequest<List<InventoryItemDto>>;
 public sealed record ListStockMovements(Guid ItemId) : IRequest<List<StockMovementDto>>;
 public sealed record CreateInventoryItem(
-    string Name, StockUnit Unit, decimal MinStock, decimal OpeningStock, decimal OpeningValue) : IRequest<Guid>;
-public sealed record UpdateInventoryItem(Guid Id, string Name, decimal MinStock) : IRequest<Unit>;
+    string Name, StockUnit Unit, decimal MinStock, decimal? OpeningStock, decimal OpeningValue) : IRequest<Guid>;
+public sealed record UpdateInventoryItem(Guid Id, string Name, decimal MinStock, decimal? ReferenceCost) : IRequest<Unit>;
 public sealed record ArchiveInventoryItem(Guid Id) : IRequest<Unit>;
 public sealed record PurchaseLine(Guid ItemId, decimal Quantity, decimal TotalCost);
 public sealed record RegisterPurchase(Guid Id, string Supplier, List<PurchaseLine> Lines) : IRequest<Unit>;
@@ -47,9 +47,10 @@ internal sealed class CreateInventoryItemValidator : AbstractValidator<CreateInv
         RuleFor(x => x.Name).NotEmpty().WithMessage("Escribe el nombre.").MaximumLength(120);
         RuleFor(x => x.Unit).IsInEnum();
         RuleFor(x => x.MinStock).Quantity(0);
-        RuleFor(x => x.OpeningStock).Quantity(0);
+        RuleFor(x => x.OpeningStock!.Value).Quantity(0).When(x => x.OpeningStock is not null)
+            .OverridePropertyName("openingStock");
         RuleFor(x => x.OpeningValue).Cost();
-        RuleFor(x => x.OpeningValue).Equal(0).When(x => x.OpeningStock == 0)
+        RuleFor(x => x.OpeningValue).Equal(0).When(x => x.OpeningStock is null or 0)
             .WithMessage("Escribe también la cantidad que tienes.");
     }
 }
@@ -60,6 +61,8 @@ internal sealed class UpdateInventoryItemValidator : AbstractValidator<UpdateInv
     {
         RuleFor(x => x.Name).NotEmpty().WithMessage("Escribe el nombre.").MaximumLength(120);
         RuleFor(x => x.MinStock).Quantity(0);
+        RuleFor(x => x.ReferenceCost!.Value).InclusiveBetween(0, 99_999_999).WithMessage("Escribe un costo válido.")
+            .When(x => x.ReferenceCost is not null).OverridePropertyName("referenceCost");
     }
 }
 
@@ -129,6 +132,7 @@ internal sealed class RecipeStock(IAppDbContext db, IInventoryStore store, ICurr
         foreach (var need in sent.SelectMany(i => recipes[i.ProductId].Select(l => (Line: l, Item: i)))
                      .GroupBy(x => x.Line.ItemId))
         {
+            if (!stock[need.Key].IsTracked) continue;
             if (need.Sum(x => x.Line.Quantity * x.Item.Quantity) <= stock[need.Key].Stock) continue;
             var dishes = string.Join(", ", need.Select(x => x.Item.ProductName).Distinct());
             return Error.Conflict("sin_existencias",
@@ -137,11 +141,13 @@ internal sealed class RecipeStock(IAppDbContext db, IInventoryStore store, ICurr
 
         foreach (var item in sent)
         {
+            // Lo que nadie ha contado aporta su costo, pero no se descuenta.
             decimal cost = 0;
             foreach (var line in recipes[item.ProductId])
             {
                 var ingredient = stock[line.ItemId];
                 cost += line.Quantity * ingredient.AverageCost;
+                if (!ingredient.IsTracked) continue;
                 var movement = ingredient.Move(MovementKind.Consumo, -line.Quantity * item.Quantity,
                     $"{item.Quantity} × {item.ProductName}", me.Id, now, orderItemId: item.Id);
                 if (!movement.IsSuccess) return movement.Error!;
@@ -186,7 +192,7 @@ internal sealed class ListInventoryHandler(IAppDbContext db, ICurrentUser me)
         var showCost = me.Role == UserRole.Admin;
         return await db.InventoryItems.AsNoTracking().Where(i => !i.IsArchived).OrderBy(i => i.Name)
             .Select(i => new InventoryItemDto(
-                i.Id, i.Name, i.Unit, i.Stock, i.MinStock, showCost ? i.AverageCost : null)).ToListAsync(ct);
+                i.Id, i.Name, i.Unit, i.Stock, i.MinStock, showCost ? i.AverageCost : null, i.IsTracked)).ToListAsync(ct);
     }
 }
 
@@ -213,9 +219,13 @@ internal sealed class CreateInventoryItemHandler(IAppDbContext db, ICurrentUser 
             return Error.Conflict("nombre_repetido", $"{name} ya está en el inventario.");
         var item = new InventoryItem { Name = name, Unit = request.Unit, MinStock = request.MinStock };
         db.InventoryItems.Add(item);
-        if (request.OpeningStock > 0)
-            db.StockMovements.Add(item.Receive(MovementKind.Inicial, request.OpeningStock, request.OpeningValue,
-                "Saldo inicial", me.Id, clock.GetUtcNow()).Value);
+        if (request.OpeningStock is { } opening)
+        {
+            var now = clock.GetUtcNow();
+            db.StockMovements.Add(opening > 0
+                ? item.Receive(MovementKind.Inicial, opening, request.OpeningValue, "Saldo inicial", me.Id, now).Value
+                : item.Move(MovementKind.Inicial, 0, "Saldo inicial", me.Id, now).Value);
+        }
         await db.SaveChangesAsync(ct);
         return item.Id;
     }
@@ -232,6 +242,7 @@ internal sealed class UpdateInventoryItemHandler(IAppDbContext db) : IRequestHan
             return Error.Conflict("nombre_repetido", $"{name} ya está en el inventario.");
         item.Name = name;
         item.MinStock = request.MinStock;
+        if (request.ReferenceCost is { } cost && !item.IsTracked) item.SetReferenceCost(Math.Round(cost, 4));
         await db.SaveChangesAsync(ct);
         return Unit.Value;
     }
@@ -335,7 +346,7 @@ internal sealed class GetRecipeHandler(IAppDbContext db) : IRequestHandler<GetRe
         if (product is null) return Error.NotFound("El plato");
         var lines = await db.RecipeLines.AsNoTracking().Where(l => l.ProductId == product.Id).OrderBy(l => l.Item!.Name)
             .Select(l => new RecipeLineDto(
-                l.ItemId, l.Item!.Name, l.Item.Unit, l.Quantity, l.Item.Stock, l.Item.AverageCost)).ToListAsync(ct);
+                l.ItemId, l.Item!.Name, l.Item.Unit, l.Quantity, l.Item.Stock, l.Item.AverageCost, l.Item.IsTracked)).ToListAsync(ct);
         return new RecipeDto(product.Id, product.Name, product.Price, lines);
     }
 }

@@ -18,6 +18,20 @@ public sealed class InventoryItem : TenantEntity
     /// <summary>Costo promedio ponderado por gramo, mililitro o unidad.</summary>
     public decimal AverageCost { get; private set; }
     public bool IsArchived { get; set; }
+    /// <summary>
+    /// Falso mientras nadie ha contado cuánto hay. En ese estado aporta costo a las recetas, pero no limita
+    /// pedidos ni se descuenta. El primer conteo, compra o saldo inicial lo activa.
+    /// </summary>
+    public bool IsTracked { get; private set; }
+
+    /// <summary>Precio de referencia; la primera compra lo reemplaza por el costo real.</summary>
+    public Result<Unit> SetReferenceCost(decimal cost)
+    {
+        if (IsTracked)
+            return Error.Conflict("costo_calculado", "El costo ya se calcula con tus compras y no se edita a mano.");
+        AverageCost = cost;
+        return Unit.Value;
+    }
 
     public Result<StockMovement> Receive(
         MovementKind kind, decimal quantity, decimal totalCost, string reason, Guid userId, DateTimeOffset now,
@@ -32,6 +46,9 @@ public sealed class InventoryItem : TenantEntity
         MovementKind kind, decimal quantity, string reason, Guid userId, DateTimeOffset now,
         Guid? id = null, Guid? orderItemId = null, Guid? purchaseId = null, decimal? unitCost = null)
     {
+        if (kind is MovementKind.Inicial or MovementKind.Compra or MovementKind.Conteo) IsTracked = true;
+        if (!IsTracked)
+            return Error.Conflict("sin_contar", $"Primero cuenta cuánto {Name} hay.");
         if (Stock + quantity < 0)
             return Error.Conflict("sin_existencias", $"No hay suficiente {Name} en el inventario.");
         Stock += quantity;
