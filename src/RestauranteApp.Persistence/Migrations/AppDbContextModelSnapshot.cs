@@ -950,6 +950,10 @@ namespace RestauranteApp.Persistence.Migrations
                     b.HasIndex("UserId")
                         .HasDatabaseName("ix_stock_movements_user_id");
 
+                    b.HasIndex("TenantId", "CreatedAt")
+                        .HasDatabaseName("ix_stock_movements_waste")
+                        .HasFilter("kind = 'Merma'");
+
                     b.HasIndex("TenantId", "OrderItemId")
                         .HasDatabaseName("ix_stock_movements_tenant_id_order_item_id");
 
