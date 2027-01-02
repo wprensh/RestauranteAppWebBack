@@ -15,7 +15,7 @@ namespace RestauranteApp.Persistence.Migrations
                 table: "inventory_items",
                 type: "boolean",
                 nullable: false,
-                defaultValue: false);
+                defaultValue: true);
         }
 
         /// <inheritdoc />
