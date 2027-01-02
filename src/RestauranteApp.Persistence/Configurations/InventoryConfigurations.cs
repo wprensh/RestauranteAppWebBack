@@ -36,6 +36,8 @@ internal sealed class StockMovementConfiguration : IEntityTypeConfiguration<Stoc
         b.HasOne<Purchase>().WithMany().HasForeignKey(m => m.PurchaseId).OnDelete(DeleteBehavior.Restrict);
         b.HasIndex(m => new { m.TenantId, m.ItemId, m.CreatedAt });
         b.HasIndex(m => new { m.TenantId, m.OrderItemId });
+        // Las mermas son pocas frente a los consumos: el reporte no recorre todos los movimientos.
+        b.HasIndex(m => new { m.TenantId, m.CreatedAt }).HasFilter("kind = 'Merma'").HasDatabaseName("ix_stock_movements_waste");
     }
 }
 

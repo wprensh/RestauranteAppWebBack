@@ -413,6 +413,68 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task El_reporte_da_ganancia_por_plato_y_corta_el_mes_en_la_hora_del_restaurante()
+    {
+        var t = await api.RegisterAsync();
+        var other = await api.RegisterAsync();
+        await t.PostAsync("/cash/shifts", new { openingCash = 200000 }, HttpStatusCode.Created);
+        decimal Value(JsonElement e, string name) => e.GetProperty(name).GetDecimal();
+
+        // La primera mojarra se vende sin receta: cuenta como venta, pero no como ganancia.
+        var uncosted = await ServedOrder(t);
+        await t.PostAsync($"/orders/{uncosted}/payments", Pay(36000, tip: 3600), HttpStatusCode.OK);
+        var fish = await Ingredient(t, "Mojarra", 10000, 135000);
+        var dish = Id(Product(await t.GetAsync("/menu"), "Mojarra frita"));
+        await SetRecipe(t, dish, (fish, 400)); // 5.400 por plato
+        var costed = await ServedOrder(t, 1);
+        await t.PostAsync($"/orders/{costed}/payments", Pay(36000), HttpStatusCode.OK);
+        // Subir el costo después no cambia lo ya vendido.
+        await t.PostAsync("/inventory/purchases", new { id = Guid.NewGuid(), supplier = "x",
+            lines = new[] { new { itemId = fish, quantity = 9600, totalCost = 300000 } } }, HttpStatusCode.NoContent);
+        // Una cuenta abierta todavía no es una venta.
+        await ServedOrder(t, 2);
+
+        // 31 de enero a las 10 p. m. en Bogotá ya es 1 de febrero en UTC.
+        await using (var connection = new NpgsqlConnection(ApiFixture.AppConnection))
+        {
+            await connection.OpenAsync();
+            await using var move = new NpgsqlCommand($"""
+                SELECT set_config('app.tenant_id', (SELECT id::text FROM tenants WHERE slug = '{t.Slug}'), false);
+                UPDATE orders SET closed_at = '2026-02-01T03:00:00Z' WHERE closed_at IS NOT NULL;
+                """, connection);
+            await move.ExecuteNonQueryAsync();
+        }
+
+        var january = await t.GetAsync("/reports/profit?year=2026&month=1");
+        var totals = january.GetProperty("totals");
+        Assert.Equal((2, 72000m, 36000m, 5400m, 30600m), (totals.GetProperty("receipts").GetInt32(), Value(totals, "sales"),
+            Value(totals, "costedSales"), Value(totals, "cost"), Value(totals, "profit")));
+        Assert.Equal(31, january.GetProperty("points").GetArrayLength());
+        Assert.Equal(72000, Value(january.GetProperty("points")[30].GetProperty("totals"), "sales"));
+        var product = Assert.Single(january.GetProperty("products").EnumerateArray());
+        Assert.Equal((dish, 2, 30600m), (product.GetProperty("productId").GetString(),
+            product.GetProperty("quantity").GetInt32(), Value(product, "profit")));
+        Assert.Equal(0, Value((await t.GetAsync("/reports/profit?year=2026&month=2")).GetProperty("totals"), "sales"));
+
+        var year = await t.GetAsync("/reports/profit?year=2026");
+        Assert.Equal(12, year.GetProperty("points").GetArrayLength());
+        Assert.Equal(30600, Value(year.GetProperty("points")[0].GetProperty("totals"), "profit"));
+
+        // La merma y la devolución restan en el mes en que se registran, no en el de la venta.
+        var item = (await Stock(t, fish)).GetProperty("averageCost").GetDecimal();
+        await t.PostAsync("/inventory/waste", new { id = Guid.NewGuid(), itemId = fish, quantity = 100, reason = "Dañada" }, HttpStatusCode.NoContent);
+        var payment = Id((await t.GetAsync($"/orders/{costed}")).GetProperty("payments")[0]);
+        await t.PostAsync("/cash/refunds", new { id = Guid.NewGuid(), paymentId = payment, amount = 6000, reason = "Frío" }, HttpStatusCode.NoContent);
+        var local = DateTime.UtcNow.AddHours(-5);
+        var current = (await t.GetAsync($"/reports/profit?year={local.Year}&month={local.Month}")).GetProperty("totals");
+        Assert.Equal((6000m, Math.Round(100 * item, 2)), (Value(current, "refunds"), Value(current, "waste")));
+        Assert.Equal(-6000 - Math.Round(100 * item, 2), Value(current, "profit"));
+
+        Assert.Equal(0, Value((await other.GetAsync("/reports/profit?year=2026")).GetProperty("totals"), "sales"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await t.Http.GetAsync("/api/v1/reports/profit?year=2026&month=13")).StatusCode);
+    }
+
+    [Fact]
     public async Task Dos_personas_no_abren_la_misma_mesa()
     {
         var t = await api.RegisterAsync();
@@ -444,6 +506,7 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
             (await http.PostAsync($"/api/v1/orders/{orderOfAdmin}/close", null)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/cash/current")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/inventory")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync("/api/v1/reports/profit?year=2026")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await http.PostAsJsonAsync($"/api/v1/orders/{orderOfAdmin}/payments", Pay(1))).StatusCode);
     }

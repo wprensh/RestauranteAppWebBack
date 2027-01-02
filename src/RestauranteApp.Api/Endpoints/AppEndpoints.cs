@@ -6,6 +6,7 @@ using RestauranteApp.Application.Features.Inventory;
 using RestauranteApp.Application.Features.Kitchen;
 using RestauranteApp.Application.Features.Menu;
 using RestauranteApp.Application.Features.Orders;
+using RestauranteApp.Application.Features.Reports;
 using RestauranteApp.Application.Features.Users;
 using RestauranteApp.Domain.Entities;
 using RestauranteApp.Infrastructure;
@@ -40,6 +41,10 @@ internal static class AppEndpoints
         MapKitchen(api);
         MapCash(api);
         MapInventory(api);
+
+        // Muestra costos y ganancias: solo administración.
+        api.MapGet("/reports/profit", async (int year, int? month, IDispatcher d, CancellationToken ct) =>
+            (await d.Send(new GetProfitReport(year, month), ct)).ToHttp()).WithTags("Reportes").RequireAuthorization(Policies.Admin);
     }
 
     private static void MapInventory(IEndpointRouteBuilder api)
