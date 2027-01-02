@@ -420,7 +420,7 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
         await t.PostAsync("/cash/shifts", new { openingCash = 200000 }, HttpStatusCode.Created);
         decimal Value(JsonElement e, string name) => e.GetProperty(name).GetDecimal();
 
-        // La primera mojarra se vende sin receta: cuenta como venta, pero no como ganancia.
+        // La primera mojarra se vende sin receta: su costo se estima luego con la receta actual.
         var uncosted = await ServedOrder(t);
         await t.PostAsync($"/orders/{uncosted}/payments", Pay(36000, tip: 3600), HttpStatusCode.OK);
         var fish = await Ingredient(t, "Mojarra", 10000, 135000);
@@ -447,18 +447,19 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
 
         var january = await t.GetAsync("/reports/profit?year=2026&month=1");
         var totals = january.GetProperty("totals");
-        Assert.Equal((2, 72000m, 36000m, 5400m, 30600m), (totals.GetProperty("receipts").GetInt32(), Value(totals, "sales"),
-            Value(totals, "costedSales"), Value(totals, "cost"), Value(totals, "profit")));
+        // Guardado: 400 × 13,5 = 5.400. Estimado con el costo promedio de hoy: 400 × 22,375 = 8.950.
+        Assert.Equal((2, 72000m, 72000m, 36000m, 14350m, 57650m), (totals.GetProperty("receipts").GetInt32(), Value(totals, "sales"),
+            Value(totals, "costedSales"), Value(totals, "estimatedSales"), Value(totals, "cost"), Value(totals, "profit")));
         Assert.Equal(31, january.GetProperty("points").GetArrayLength());
         Assert.Equal(72000, Value(january.GetProperty("points")[30].GetProperty("totals"), "sales"));
         var product = Assert.Single(january.GetProperty("products").EnumerateArray());
-        Assert.Equal((dish, 2, 30600m), (product.GetProperty("productId").GetString(),
+        Assert.Equal((dish, 2, 57650m), (product.GetProperty("productId").GetString(),
             product.GetProperty("quantity").GetInt32(), Value(product, "profit")));
         Assert.Equal(0, Value((await t.GetAsync("/reports/profit?year=2026&month=2")).GetProperty("totals"), "sales"));
 
         var year = await t.GetAsync("/reports/profit?year=2026");
         Assert.Equal(12, year.GetProperty("points").GetArrayLength());
-        Assert.Equal(30600, Value(year.GetProperty("points")[0].GetProperty("totals"), "profit"));
+        Assert.Equal(57650, Value(year.GetProperty("points")[0].GetProperty("totals"), "profit"));
 
         // La merma y la devolución restan en el mes en que se registran, no en el de la venta.
         var item = (await Stock(t, fish)).GetProperty("averageCost").GetDecimal();
@@ -471,6 +472,13 @@ public sealed class ApiTests(ApiFixture api) : IClassFixture<ApiFixture>
         Assert.Equal(-6000 - Math.Round(100 * item, 2), Value(current, "profit"));
 
         Assert.Equal(0, Value((await other.GetAsync("/reports/profit?year=2026")).GetProperty("totals"), "sales"));
+
+        // Sin receta no hay con qué estimar: la venta queda fuera de la ganancia.
+        await other.PostAsync("/cash/shifts", new { openingCash = 0 }, HttpStatusCode.Created);
+        await other.PostAsync($"/orders/{await ServedOrder(other)}/payments", Pay(36000), HttpStatusCode.OK);
+        var unknown = (await other.GetAsync($"/reports/profit?year={local.Year}&month={local.Month}")).GetProperty("totals");
+        Assert.Equal((36000m, 0m, 0m, 0m), (Value(unknown, "sales"), Value(unknown, "costedSales"),
+            Value(unknown, "estimatedSales"), Value(unknown, "profit")));
         Assert.Equal(HttpStatusCode.BadRequest, (await t.Http.GetAsync("/api/v1/reports/profit?year=2026&month=13")).StatusCode);
     }
 
