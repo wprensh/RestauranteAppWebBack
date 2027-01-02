@@ -237,6 +237,10 @@ namespace RestauranteApp.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_archived");
 
+                    b.Property<bool>("IsTracked")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_tracked");
+
                     b.Property<decimal>("MinStock")
                         .HasPrecision(14, 3)
                         .HasColumnType("numeric(14,3)")
