@@ -48,8 +48,9 @@ internal sealed class GetProfitReportHandler(IAppDbContext db, ITenantProvider t
 {
     public async Task<Result<ProfitReport>> Handle(GetProfitReport request, CancellationToken ct)
     {
-        var zone = await db.Tenants.AsNoTracking().Where(t => t.Id == tenant.TenantId)
-            .Select(t => t.Settings.TimeZone).SingleAsync(ct);
+        var settings = await db.Tenants.AsNoTracking().Where(t => t.Id == tenant.TenantId)
+            .Select(t => t.Settings).SingleAsync(ct);
+        var zone = settings.TimeZone;
         var start = new DateTime(request.Year, request.Month ?? 1, 1);
         var (from, to) = (Utc(start, zone), Utc(request.Month is null ? start.AddYears(1) : start.AddMonths(1), zone));
 
