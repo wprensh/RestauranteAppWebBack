@@ -30,7 +30,7 @@ public sealed class InventoryItem : TenantEntity
         if (IsTracked)
             return Error.Conflict("costo_calculado", "El costo ya se calcula con tus compras y no se edita a mano.");
         AverageCost = cost;
-        return Unit.Value;
+        return Common.Unit.Value;
     }
 
     public Result<StockMovement> Receive(
